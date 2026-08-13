@@ -1,0 +1,9 @@
+[submodule "StyleTransfer/StyleID"]
+	path = StyleTransfer/StyleID
+	url = https://github.com/jiwoogit/StyleID
+[submodule "StyleTransfer/MAST"]
+	path = StyleTransfer/MAST
+	url = https://github.com/diyiiyiii/Arbitrary-Style-Transfer-via-Multi-Adaptation-Network/
+[submodule "StyleTransfer/StyTR-2"]
+	path = StyleTransfer/StyTR-2
+	url = https://github.com/diyiiyiii/StyTR-2

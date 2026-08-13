@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1
+# StyTR-2 and Arbitrary Style Transfer via Multi-Adaptation Network.
+FROM pytorch/pytorch:1.8.1-cuda11.1-cudnn8-devel
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    MPLBACKEND=Agg \
+    TORCH_HOME=/cache/torch
+
+WORKDIR /workspace
+
+RUN python -m pip install --upgrade \
+        "pip==23.3.2" \
+        "setuptools==68.2.2" \
+        "wheel==0.41.3" \
+    && python -m pip install \
+        "matplotlib==3.7.5" \
+        "numpy==1.24.4" \
+        "pandas==2.0.3" \
+        "Pillow==9.5.0" \
+        "PyYAML==6.0.1" \
+        "scipy==1.10.1" \
+        "seaborn==0.13.2" \
+        "tensorboardX==2.6.2.2" \
+        "tqdm==4.66.5" \
+    && python -c "import matplotlib, numpy, PIL, scipy, torch, torchvision, tqdm"
+
+CMD ["/bin/bash"]

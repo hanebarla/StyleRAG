@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1
+# StyleID original implementation, diffusers implementation, and evaluation.
+FROM pytorch/pytorch:1.11.0-cuda11.3-cudnn8-runtime
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    MPLBACKEND=Agg \
+    HF_HOME=/cache/huggingface \
+    TORCH_HOME=/cache/torch \
+    PYTHONPATH=/workspace:/workspace/src/taming-transformers
+
+WORKDIR /workspace
+
+# Old CUDA images can contain expired NVIDIA apt repositories. The CUDA runtime
+# is already in the base image, so those repositories are not needed here.
+RUN rm -f /etc/apt/sources.list.d/cuda.list \
+        /etc/apt/sources.list.d/nvidia-ml.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        git \
+        libgl1 \
+        libglib2.0-0 \
+        libgomp1 \
+        libsm6 \
+        libxext6 \
+        libxrender1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m pip install --upgrade \
+        "pip==23.3.2" \
+        "setuptools==68.2.2" \
+        "wheel==0.41.3" \
+    && python -m pip install \
+        "accelerate==0.34.2" \
+        "albumentations==0.4.3" \
+        "antlr4-python3-runtime==4.8" \
+        "diffusers==0.31.0" \
+        "einops==0.3.0" \
+        "ftfy==6.2.3" \
+        "huggingface-hub==0.26.1" \
+        "imageio==2.9.0" \
+        "imageio-ffmpeg==0.4.2" \
+        "invisible-watermark==0.2.0" \
+        "kornia==0.6.0" \
+        "lpips==0.1.4" \
+        "matplotlib==3.7.5" \
+        "more-itertools==10.3.0" \
+        "natsort==8.4.0" \
+        "numpy==1.24.4" \
+        "omegaconf==2.1.1" \
+        "opencv-python-headless==4.10.0.84" \
+        "pandas==2.0.3" \
+        "Pillow==10.4.0" \
+        "pudb==2019.2" \
+        "pytorch-lightning==1.4.2" \
+        "PyYAML==6.0.2" \
+        "safetensors==0.4.5" \
+        "scikit-image==0.20.0" \
+        "scikit-learn==1.1.1" \
+        "scipy==1.9.1" \
+        "seaborn==0.13.2" \
+        "tensorboardX==2.6.2.2" \
+        "test-tube==0.7.5" \
+        "tokenizers==0.13.3" \
+        "torch-fidelity==0.3.0" \
+        "torchmetrics==0.6.0" \
+        "tqdm==4.66.5" \
+        "transformers==4.30.2" \
+    && python -m pip install \
+        "git+https://github.com/openai/CLIP.git@dcba3cb2e2827b402d2701e7e1c7d9fed8a20ef1" \
+    && python -m pip uninstall -y torchtext \
+    && python -c "import albumentations, clip, cv2, diffusers, lpips, pytorch_lightning, torch, torchvision, transformers"
+
+CMD ["/bin/bash"]
