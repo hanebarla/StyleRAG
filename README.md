@@ -156,8 +156,6 @@ docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
 `[MODEL_NAME]`には`vgg16`、`open_clip`、`dinov3`を指定します。VGG16の既定層は7です。
 
 StyTR-2とMASTは`stylerag-style-transfer-container`で実行します。
-StyTR-2本体は変更せず、`src/run_stytr2.py`から公開モジュールを読み込んで
-推論します。
 
 ```bash
 docker exec stylerag-style-transfer-container python stylerag.py \
@@ -238,12 +236,9 @@ docker exec stylerag-styleid-container python evaluation.py \
 `auto`は生成済みのStyTR-2、MAST、StyleIDを自動検出します。モデルを限定する場合は
 `--models stytr2 mast`のように指定します。
 
-`artfid`はArtFID、`fid`はFID、`lpips`は生成画像とコンテンツ画像の知覚距離、
-`cfsd`はCFSDを計算します。ArtFIDは同じ実行で算出したFIDとLPIPSから計算します。
 初回実行時には、評価に必要な学習済み重みが自動取得されます。
 評価時のコンテンツ画像とスタイル画像には、変換時と同じ中央クロップと
 512×512へのリサイズを適用します。
-使用するGPUは`--device cuda:1`のように指定できます。
 
 評価結果は`[STYLERAG_OUTPUT_ROOT]/evaluation`以下に保存されます。`summary.csv`と
 `summary.json`はモデル間の比較、各モデルの`pairs.csv`は評価画像の対応関係、
