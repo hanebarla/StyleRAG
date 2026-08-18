@@ -128,7 +128,7 @@ For `[MODEL_NAME]`, specify `vgg16`, `open_clip`, `dinov3`, or `all` to process 
 
 Select the OpenCLIP model with `--open-clip-model [OPENCLIP_MODEL]`. Choose `[OPENCLIP_MODEL]` from `ViT-B-32`, `ViT-L-14`, and `ViT-H-14`.
 
-For DINOv3, you can specify `--dino-model [DINO_MODEL]` and `--feature-type [FEATURE_TYPE]`. Available `[FEATURE_TYPE]` values include `cls`, `mean_patch`, `cls_mean_patch`, `patch`, and `last_hidden`. Add `--normalize true` to apply L2 normalization to vector features.
+For DINOv3, you can specify `--dino-model [DINO_MODEL]` and `--feature-type [FEATURE_TYPE]`. Available `[FEATURE_TYPE]` values include `cls`, `mean_patch`, `cls_mean_patch`, `patch`, and `last_hidden`.
 
 For the first run, add `--max-images 10` to verify the setup with a small number of images. If CUDA runs out of memory, reduce `[BATCH_SIZE]`. You can select a GPU with an option such as `--device cuda:1`.
 
