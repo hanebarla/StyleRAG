@@ -1,39 +1,38 @@
 # StyleRAG
 
-本リポジトリは、論文「画像スタイル変換における特徴量の類似度を用いたスタイル画像検索手法の検討」で提案するStyleRAGの公式実装です。
+This repository is the official implementation of StyleRAG, proposed in the paper "[TITLE PLACEHOLDER]"
 
-StyleRAGは、コンテンツ画像と候補スタイル画像の特徴量の類似度に基づいてスタイル画像を検索し、その後、既存の任意スタイル変換モデルで変換する手法です。対象物や構図を保持しやすいスタイル画像を選択することで、変換モデルを再学習することなく、コンテンツ画像の情報を保持しながら画風、色調、質感などを合成します。本リポジトリには、特徴抽出、類似スタイル検索、スタイル変換、評価のためのプログラムが含まれています。
+StyleRAG retrieves style images based on feature similarity between a content image and candidate style images, then applies an existing arbitrary style transfer model. By selecting style images that are more likely to preserve objects and composition, StyleRAG synthesizes visual characteristics such as artistic style, color, and texture while retaining information from the content image, without retraining the style transfer model. This repository includes programs for feature extraction, similar-style retrieval, style transfer, and evaluation.
 
-本研究の実験および本実装の動作確認には、次の環境を使用しました。
+The experiments in this study and the verification of this implementation were conducted in the following environment:
 
 - OS: Ubuntu 24.04.3 LTS
-- CPU: Intel Xeon w9-3575X（44コア、88スレッド）
-- GPU: NVIDIA RTX 6000 Ada Generation × 2（VRAM 48 GB／GPU）
-- メモリ: 256 GB
-- NVIDIAドライバ: 555.58.02
+- CPU: Intel Xeon w9-3575X (44 cores, 88 threads)
+- GPU: 2 × NVIDIA RTX 6000 Ada Generation (48 GB VRAM per GPU)
+- Memory: 256 GB
+- NVIDIA driver: 555.58.02
 - Docker: 29.1.5
 
 ## 1. Prepare environment
 
-はじめに、リポジトリとサブモジュールを取得し、リポジトリのルートへ移動します。
+First, clone the repository with its submodules and move to the repository root.
 
 ```bash
 git clone --recurse-submodules https://github.com/hanebarla/StyleRAG.git
 cd StyleRAG
 ```
 
-通常の`git clone`ですでにリポジトリを取得している場合は、リポジトリのルートで次を実行してください。
+If you have already cloned the repository with a regular `git clone`, run the following command from the repository root:
 
 ```bash
 git submodule update --init --recursive
 ```
 
-これにより、StyleID、MAST、StyTR-2が`StyleTransfer`以下へ取得されます。
+This downloads StyleID, MAST, and StyTR-2 under `StyleTransfer`.
 
-次に、実験に必要なコンテナの設定とデータセットの用意をします。
+Next, configure the containers and prepare the datasets required for the experiments.
 
-Docker環境は、特徴抽出・検索用の`stylerag-features`、StyTR-2・MAST用の
-`stylerag-style-transfer`、StyleID用の`stylerag-styleid`に分かれています。
+The Docker environments are separated into `stylerag-features` for feature extraction and retrieval, `stylerag-style-transfer` for StyTR-2 and MAST, and `stylerag-styleid` for StyleID.
 
 ```bash
 docker build -f Docker/dockerfile -t stylerag-features .
@@ -41,7 +40,7 @@ docker build -f Docker/dockerfile.style-transfer -t stylerag-style-transfer .
 docker build -f Docker/dockerfile.styleid -t stylerag-styleid .
 ```
 
-実行するプログラム群を`/workspace`へマウントして起動します。
+Start the containers by mounting the repository at `/workspace`.
 
 ```bash
 docker run --gpus all --rm -dit --name stylerag-features-container --shm-size=16g \
@@ -60,11 +59,9 @@ docker run --gpus all --rm -dit --name stylerag-styleid-container --shm-size=16g
   stylerag-styleid
 ```
 
-`[SOURCE_DIR]`はプログラム群、`[CACHE_DIR]`はモデルキャッシュの絶対パス、
-詳細は[Docker environments](Docker/README.md)を参照してください。以降のPythonコマンドに指定するパスは、コンテナ内から参照できるパスを使用します。
+`[SOURCE_DIR]` is the absolute path to the repository, and `[CACHE_DIR]` is the absolute path to the model cache. See [Docker environments](Docker/README.md) for details. All paths passed to the Python commands below must be accessible from inside the corresponding container.
 
-
-WikiArtをダウンロードして展開します。
+Download and extract WikiArt.
 
 ```bash
 mkdir -p datasets/wikiart
@@ -73,7 +70,7 @@ curl -L -C - https://archive.org/download/wikiart-dataset/wikiart.tar.gz \
 tar -xzf datasets/wikiart.tar.gz -C datasets/wikiart
 ```
 
-コンテンツ画像には[COCO 2017](https://cocodataset.org/#download)の`train2017`を使用します。取得には、[Ultralytics YOLOv5の`get_coco.sh`](https://github.com/ultralytics/yolov5/blob/master/data/scripts/get_coco.sh)を利用できます。リポジトリのルートで次を実行してください。
+The content images are taken from `train2017` in [COCO 2017](https://cocodataset.org/#download). You can download them with [`get_coco.sh` from Ultralytics YOLOv5](https://github.com/ultralytics/yolov5/blob/master/data/scripts/get_coco.sh). Run the following commands from the repository root:
 
 ```bash
 mkdir -p scripts
@@ -85,10 +82,9 @@ curl -L https://raw.githubusercontent.com/ultralytics/yolov5/master/data/scripts
 )
 ```
 
-画像は`datasets/coco/images/train2017`に展開されます。StyleRAGの実行時は、`[CONTENT_ROOT]`にコンテナ内のパス`/workspace/datasets/coco/images/train2017`を指定します。
+The images are extracted to `datasets/coco/images/train2017`. When running StyleRAG, specify the in-container path `/workspace/datasets/coco/images/train2017` as `[CONTENT_ROOT]`.
 
-`save_features.py` は、WikiArtルート直下の `filenames.json` に記載された画像を処理します。
-ファイルがない場合は次のコマンドで生成します。
+`save_features.py` processes the images listed in `filenames.json` at the WikiArt root. If this file is missing, generate it with the following command:
 
 ```bash
 docker exec -i stylerag-features-container python - <<'PY'
@@ -109,15 +105,15 @@ print(f"Found {len(files)} images")
 PY
 ```
 
-初回実行時に各モデルの重みが自動取得されます。DINOv3で認証が必要な場合は、
-モデルの利用条件に同意した上で `HF_TOKEN` を設定してください。
+The weights for each model are downloaded automatically on the first run. If DINOv3 requires authentication, accept the model's terms of use and set `HF_TOKEN`.
 
 ```bash
 export HF_TOKEN="YOUR_HUGGING_FACE_TOKEN"
 ```
 
 ## 2. Prepare image features
-次に、スタイル画像の特徴マップを保存します。基本の実行形式は次のとおりです。
+
+Next, save the feature maps of the style images. The basic command is as follows:
 
 ```bash
 docker exec -e HF_TOKEN stylerag-features-container python save_features.py \
@@ -128,32 +124,25 @@ docker exec -e HF_TOKEN stylerag-features-container python save_features.py \
   --no-save-images
 ```
 
-`[MODEL_NAME]` には `vgg16`、`open_clip`、`dinov3`、または3モデルを順番に処理する
-`all` を指定します。`[WIKIART_ROOT]` は `filenames.json` があるディレクトリ、
-`[STYLE_FEATURE_ROOT]` はWikiArtの特徴量を保存するディレクトリ、`[BATCH_SIZE]` は一度に処理する画像数です。ここで指定した`[STYLE_FEATURE_ROOT]`は、手順3の`--style-feature-root`にも同じパスを指定します。
+For `[MODEL_NAME]`, specify `vgg16`, `open_clip`, `dinov3`, or `all` to process all three models sequentially. `[WIKIART_ROOT]` is the directory containing `filenames.json`, `[STYLE_FEATURE_ROOT]` is the directory where WikiArt features are saved, and `[BATCH_SIZE]` is the number of images processed at once. The same `[STYLE_FEATURE_ROOT]` specified here must be passed to `--style-feature-root` in step 3.
 
-OpenCLIPのモデルは `--open-clip-model [OPENCLIP_MODEL]` で指定します。
-`[OPENCLIP_MODEL]` は `ViT-B-32`、`ViT-L-14`、`ViT-H-14` から選択します。
+Select the OpenCLIP model with `--open-clip-model [OPENCLIP_MODEL]`. Choose `[OPENCLIP_MODEL]` from `ViT-B-32`, `ViT-L-14`, and `ViT-H-14`.
 
-DINOv3では `--dino-model [DINO_MODEL]` と `--feature-type [FEATURE_TYPE]` を指定できます。
-`[FEATURE_TYPE]` には `cls`、`mean_patch`、`cls_mean_patch`、`patch`、
-`last_hidden` などを指定します。ベクトルをL2正規化する場合は `--normalize true` を追加します。
+For DINOv3, you can specify `--dino-model [DINO_MODEL]` and `--feature-type [FEATURE_TYPE]`. Available `[FEATURE_TYPE]` values include `cls`, `mean_patch`, `cls_mean_patch`, `patch`, and `last_hidden`. Add `--normalize true` to apply L2 normalization to vector features.
 
-最初は `--max-images 10` を追加して少数画像で動作確認してください。CUDA out of memoryが
-発生した場合は `[BATCH_SIZE]` を小さくします。使用するGPUは `--device cuda:1` のように指定できます。
+For the first run, add `--max-images 10` to verify the setup with a small number of images. If CUDA runs out of memory, reduce `[BATCH_SIZE]`. You can select a GPU with an option such as `--device cuda:1`.
 
-`--no-save-images` を外すと、前処理済み入力も `*_image.npy` として保存します。
-既存の特徴量はスキップされ、再計算する場合は `--overwrite` を追加します。
-全オプションは次のコマンドで確認できます。
+Remove `--no-save-images` to also save the preprocessed inputs as `*_image.npy`. Existing features are skipped; add `--overwrite` to recompute them. Display all options with the following command:
 
 ```bash
 docker exec stylerag-features-container python save_features.py --help
 ```
 
 ## 3. StyleRAG
-そして、実際にStyleRAGを使って検索とスタイル変換画像の生成を行います。
 
-`stylerag-features-container`で、コンテンツ画像の選択、特徴抽出、類似スタイル検索を実行します。
+Next, use StyleRAG to retrieve style images and generate stylized images.
+
+Run content image selection, feature extraction, and similar-style retrieval in `stylerag-features-container`.
 
 ```bash
 docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
@@ -165,13 +154,11 @@ docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
   --feature-model [MODEL_NAME]
 ```
 
-`[STYLE_FEATURE_ROOT]`は手順2で作成したWikiArt特徴量の保存先です。`[STYLERAG_OUTPUT_ROOT]`は検索結果、選択画像、コンテンツ特徴量、変換画像を保存するディレクトリであり、`[STYLE_FEATURE_ROOT]`とは別のディレクトリを指定します。手順3の検索処理と各変換モデル、および手順4の評価では、同じ`[STYLERAG_OUTPUT_ROOT]`を使用します。
+`[STYLE_FEATURE_ROOT]` is the directory containing the WikiArt features created in step 2. `[STYLERAG_OUTPUT_ROOT]` is the directory where retrieval results, selected images, content features, and stylized images are saved; it must be different from `[STYLE_FEATURE_ROOT]`. Use the same `[STYLERAG_OUTPUT_ROOT]` for retrieval and every transfer model in step 3, as well as for evaluation in step 4.
 
-`[CONTENT_ROOT]`以下からコンテンツ画像をランダムに20枚選び、各画像についてコサイン類似度が
-高いスタイル画像を40枚選びます。枚数は`--num-content`と`--top-k`、乱数は`--seed`で変更できます。
-`[MODEL_NAME]`には`vgg16`、`open_clip`、`dinov3`を指定します。VGG16の既定層は7です。
+StyleRAG randomly selects 20 content images from `[CONTENT_ROOT]` and retrieves the 40 style images with the highest cosine similarity for each content image. Change these counts with `--num-content` and `--top-k`, and change the random seed with `--seed`. Specify `vgg16`, `open_clip`, or `dinov3` for `[MODEL_NAME]`. The default VGG16 layer is 7.
 
-`--attribute`を省略した場合は、`filenames.json`に記載されたWikiArt全体から検索します。画家を限定する場合は、次のように実行します。
+When `--attribute` is omitted, retrieval searches all WikiArt images listed in `filenames.json`. To restrict the search to an artist, run the following command:
 
 ```bash
 docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
@@ -185,11 +172,11 @@ docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
   --attribute-value vincent-van-gogh
 ```
 
-`--attribute`には`artist`、`genre`、`style`のいずれかを指定し、`--attribute-value`には対応する属性名を指定します。例えば、`artist`では`vincent-van-gogh`、`genre`では`landscape`、`style`では`Post_Impressionism`を指定できます。画像ごとの属性は`[WIKIART_ROOT]/wclasses.csv`、属性名は`artist_dict.json`、`genre_dict.json`、`style_dict.json`から読み取ります。辞書が`[WIKIART_ROOT]`にない場合は、`metadata/wikiart`に同梱した辞書を自動的に使用します。別の辞書を使う場合は`--attribute-metadata-root [ATTRIBUTE_METADATA_ROOT]`を追加してください。
+Set `--attribute` to `artist`, `genre`, or `style`, and set `--attribute-value` to a corresponding attribute name. For example, you can specify `vincent-van-gogh` for `artist`, `landscape` for `genre`, or `Post_Impressionism` for `style`. Per-image attributes are read from `[WIKIART_ROOT]/wclasses.csv`, while attribute names are read from `artist_dict.json`, `genre_dict.json`, and `style_dict.json`. If the dictionaries are not present under `[WIKIART_ROOT]`, the bundled dictionaries in `metadata/wikiart` are used automatically. To use different dictionaries, add `--attribute-metadata-root [ATTRIBUTE_METADATA_ROOT]`.
 
-属性検索に使用した種類、値、候補画像数は`stylerag_manifest.json`に保存されます。WikiArt全体の検索結果や別属性の検索結果と混在しないよう、検索条件ごとに異なる`[STYLERAG_OUTPUT_ROOT]`を指定してください。
+The attribute type, value, and number of candidate images used for retrieval are recorded in `stylerag_manifest.json`. Use a different `[STYLERAG_OUTPUT_ROOT]` for each retrieval condition so that results from the full WikiArt dataset and different attributes are not mixed.
 
-StyTR-2とMASTは`stylerag-style-transfer-container`で実行します。
+Run StyTR-2 and MAST in `stylerag-style-transfer-container`.
 
 ```bash
 docker exec stylerag-style-transfer-container python stylerag.py \
@@ -198,7 +185,7 @@ docker exec stylerag-style-transfer-container python stylerag.py \
   --transfer-model stytr2 mast
 ```
 
-StyleIDは`stylerag-styleid-container`で実行します。
+Run StyleID in `stylerag-styleid-container`.
 
 ```bash
 docker exec stylerag-styleid-container python stylerag.py \
@@ -207,57 +194,55 @@ docker exec stylerag-styleid-container python stylerag.py \
   --transfer-model styleid
 ```
 
-各モデルの学習済み重みは、`StyleTransfer`以下にある各モデルのREADMEに従って配置してください。
-検索順位と類似度は各コンテンツの`retrieval_*.csv`、実行情報は
-`stylerag_manifest.json`、変換画像は`jobs/[CONTENT_ID]/generated`へ保存されます。
-全オプションは`docker exec stylerag-features-container python stylerag.py --help`で確認できます。
+Place the pretrained weights for each model according to the README for that model under `StyleTransfer`. Retrieval ranks and similarities are saved in each content image's `retrieval_*.csv`, execution information is saved in `stylerag_manifest.json`, and stylized images are saved under `jobs/[CONTENT_ID]/generated`. Display all options with `docker exec stylerag-features-container python stylerag.py --help`.
 
-### 評価前の確認
+### Check before evaluation
 
-`evaluation.py`を実行する前に、`[STYLERAG_OUTPUT_ROOT]`にコンテンツ画像、検索したスタイル画像、変換結果がそろっていることを確認してください。デフォルト設定では、コンテンツ画像は20枚、各コンテンツ画像に対応するスタイル画像は40枚です。したがって、変換結果は実行したモデルごとに800枚（20 × 40枚）となります。3モデルすべてを実行した場合は合計2,400枚です。
+Before running `evaluation.py`, verify that `[STYLERAG_OUTPUT_ROOT]` contains the content images, retrieved style images, and stylized images. By default, there are 20 content images and 40 style images for each content image. Therefore, each transfer model produces 800 images (20 × 40). Running all three models produces 2,400 images in total.
 
-出力先が次の構造になっていれば、評価に必要なファイルが配置されています。
+The files required for evaluation are available when the output directory has the following structure:
 
 ```text
 [STYLERAG_OUTPUT_ROOT]/
-├── content_list.csv                         # 選択したコンテンツ画像20件
-├── stylerag_manifest.json                   # 検索・変換条件
+├── content_list.csv                         # 20 selected content images
+├── stylerag_manifest.json                   # Retrieval and transfer settings
 ├── features/
 │   └── content/
-│       └── ...                              # コンテンツ特徴量20件
+│       └── ...                              # Features for 20 content images
 ├── jobs/
 │   ├── [CONTENT_ID_01]/
 │   │   ├── content/
-│   │   │   └── [CONTENT_IMAGE].jpg          # コンテンツ画像1枚
+│   │   │   └── [CONTENT_IMAGE].jpg          # One content image
 │   │   ├── styles/
 │   │   │   └── [RETRIEVAL_ID]/
 │   │   │       ├── 001_[STYLE_IMAGE].jpg
 │   │   │       ├── ...
-│   │   │       └── 040_[STYLE_IMAGE].jpg    # スタイル画像40枚
-│   │   ├── retrieval_[RETRIEVAL_ID].csv     # 順位とコサイン類似度40件
+│   │   │       └── 040_[STYLE_IMAGE].jpg    # 40 style images
+│   │   ├── retrieval_[RETRIEVAL_ID].csv     # 40 ranks and cosine similarities
 │   │   └── generated/
 │   │       ├── stytr2/
 │   │       │   └── [RETRIEVAL_ID]/
-│   │       │       └── ...                  # 変換結果40枚
+│   │       │       └── ...                  # 40 stylized images
 │   │       ├── mast/
 │   │       │   └── [RETRIEVAL_ID]/
-│   │       │       └── ...                  # 変換結果40枚
+│   │       │       └── ...                  # 40 stylized images
 │   │       └── styleid/
 │   │           └── [RETRIEVAL_ID]/
-│   │               └── ...                  # 変換結果40枚
+│   │               └── ...                  # 40 stylized images
 │   ├── ...
 │   └── [CONTENT_ID_20]/
-│       └── ...                              # 同じ構造
+│       └── ...                              # Same structure
 └── precomputed/
-    └── styleid/                             # StyleID実行時のみ
+    └── styleid/                             # Only when running StyleID
 ```
 
-`--transfer-model`で実行対象から外したモデルのディレクトリは作成されません。評価する各モデルについて、20個すべての`[CONTENT_ID]`に40枚ずつ変換結果があることを確認してください。
+Directories for models excluded with `--transfer-model` are not created. For every model you plan to evaluate, verify that each of the 20 `[CONTENT_ID]` directories contains 40 stylized images.
 
 ## 4. Evaluation
-最後に、コンテンツ画像、スタイル画像、スタイル変換画像から、ArtFID、FID、LPIPS、CFSDを計算します。
 
-`stylerag-styleid-container`で、生成画像を評価します。
+Finally, calculate ArtFID, FID, LPIPS, and CFSD from the content images, style images, and stylized images.
+
+Evaluate the generated images in `stylerag-styleid-container`.
 
 ```bash
 docker exec stylerag-styleid-container python evaluation.py \
@@ -266,17 +251,10 @@ docker exec stylerag-styleid-container python evaluation.py \
   --metrics artfid fid lpips cfsd
 ```
 
-`[STYLERAG_OUTPUT_ROOT]`には`stylerag_manifest.json`があるStyleRAG出力先を指定します。
-`auto`は生成済みのStyTR-2、MAST、StyleIDを自動検出します。モデルを限定する場合は
-`--models stytr2 mast`のように指定します。
+Set `[STYLERAG_OUTPUT_ROOT]` to the StyleRAG output directory containing `stylerag_manifest.json`. `auto` automatically detects generated results from StyTR-2, MAST, and StyleID. To evaluate specific models, use an option such as `--models stytr2 mast`.
 
-初回実行時には、評価に必要な学習済み重みが自動取得されます。
-評価時のコンテンツ画像とスタイル画像には、変換時と同じ中央クロップと
-512×512へのリサイズを適用します。
+The pretrained weights required for evaluation are downloaded automatically on the first run. During evaluation, the same center crop used for transfer is applied to the content and style images, followed by resizing to 512 × 512.
 
-評価結果は`[STYLERAG_OUTPUT_ROOT]/evaluation`以下に保存されます。`summary.csv`と
-`summary.json`はモデル間の比較、各モデルの`pairs.csv`は評価画像の対応関係、
-`metrics.json`はモデル別の評価値です。未生成の画像がある場合は停止します。
-完了済みの画像だけを評価する場合は`--allow-missing`を追加します。
+Evaluation results are saved under `[STYLERAG_OUTPUT_ROOT]/evaluation`. `summary.csv` and `summary.json` compare models, `pairs.csv` records the image pairs evaluated for each model, and `metrics.json` contains the metric values for each model. Evaluation stops if any generated images are missing. Add `--allow-missing` to evaluate only completed pairs.
 
-全オプションは`docker exec stylerag-styleid-container python evaluation.py --help`で確認できます。
+Display all options with `docker exec stylerag-styleid-container python evaluation.py --help`.
