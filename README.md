@@ -28,11 +28,11 @@ If you have already cloned the repository with a regular `git clone`, run the fo
 git submodule update --init --recursive
 ```
 
-This downloads StyleID, MAST, and StyTR-2 under `StyleTransfer`.
+This downloads StyleID, MAST, and StyTr<sup>2</sup> under `StyleTransfer`.
 
 Next, configure the containers and prepare the datasets required for the experiments.
 
-The Docker environments are separated into `stylerag-features` for feature extraction and retrieval, `stylerag-style-transfer` for StyTR-2 and MAST, and `stylerag-styleid` for StyleID.
+The Docker environments are separated into `stylerag-features` for feature extraction and retrieval, `stylerag-style-transfer` for StyTr<sup>2</sup> and MAST, and `stylerag-styleid` for StyleID.
 
 ```bash
 docker build -f Docker/dockerfile -t stylerag-features .
@@ -176,7 +176,7 @@ Set `--attribute` to `artist`, `genre`, or `style`, and set `--attribute-value` 
 
 The attribute type, value, and number of candidate images used for retrieval are recorded in `stylerag_manifest.json`. Use a different `[STYLERAG_OUTPUT_ROOT]` for each retrieval condition so that results from the full WikiArt dataset and different attributes are not mixed.
 
-Run StyTR-2 and MAST in `stylerag-style-transfer-container`.
+Run StyTr<sup>2</sup> and MAST in `stylerag-style-transfer-container`.
 
 ```bash
 docker exec stylerag-style-transfer-container python stylerag.py \
@@ -251,7 +251,7 @@ docker exec stylerag-styleid-container python evaluation.py \
   --metrics artfid fid lpips cfsd
 ```
 
-Set `[STYLERAG_OUTPUT_ROOT]` to the StyleRAG output directory containing `stylerag_manifest.json`. `auto` automatically detects generated results from StyTR-2, MAST, and StyleID. To evaluate specific models, use an option such as `--models stytr2 mast`.
+Set `[STYLERAG_OUTPUT_ROOT]` to the StyleRAG output directory containing `stylerag_manifest.json`. `auto` automatically detects generated results from StyTr<sup>2</sup>, MAST, and StyleID. To evaluate specific models, use an option such as `--models stytr2 mast`.
 
 The pretrained weights required for evaluation are downloaded automatically on the first run. During evaluation, the same center crop used for transfer is applied to the content and style images, followed by resizing to 512 × 512.
 

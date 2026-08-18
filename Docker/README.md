@@ -3,7 +3,7 @@
 The experiments use three environments, separated by purpose and PyTorch compatibility.
 
 - `stylerag-features`: feature extraction, retrieval, and visualization
-- `stylerag-style-transfer`: StyTR-2 and MAST
+- `stylerag-style-transfer`: StyTr<sup>2</sup> and MAST
 - `stylerag-styleid`: StyleID, its diffusers implementation, and evaluation
 
 ## Build
