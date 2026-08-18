@@ -7,8 +7,6 @@ import csv
 import importlib
 import json
 import os
-import re
-import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -19,13 +17,9 @@ from typing import Iterable, Sequence
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 STYLEID_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 TRANSFER_MODELS = ("stytr2", "mast", "styleid")
-METRICS = ("artfid", "cfsd", "histogram")
+METRICS = ("artfid", "fid", "lpips", "cfsd")
 MANIFEST_NAME = "stylerag_manifest.json"
 EVALUATION_IMAGE_SIZE = 512
-FLOAT_PATTERN = re.compile(
-    r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
-)
-
 
 @dataclass(frozen=True)
 class EvaluationPair:
@@ -343,49 +337,46 @@ def as_float(value: object) -> float:
     return float(value)
 
 
-def compute_artfid_metrics(
+def compute_fid_metric(
     module, directories: dict[str, Path], args: argparse.Namespace
-) -> dict[str, float]:
+) -> float:
     generated = str(directories["generated"])
     style = str(directories["style"])
-    content = str(directories["content"])
     if args.artfid_mode == "art_fid":
-        artfid, fid, content_distance, gray_content_distance = (
-            module.compute_art_fid(
-                generated,
-                style,
-                content,
-                args.batch_size,
-                args.metric_device,
-                args.artfid_mode,
-                args.content_metric,
-                args.num_workers,
-            )
+        value = module.compute_fid(
+            generated,
+            style,
+            args.batch_size,
+            args.metric_device,
+            args.num_workers,
         )
     else:
-        fid = module.compute_fid_infinity(
+        value = module.compute_fid_infinity(
             generated,
             style,
             args.batch_size,
             args.metric_device,
             num_workers=args.num_workers,
         )
-        content_distance = module.compute_content_distance(
-            generated, content, args.batch_size, args.content_metric,
-            args.metric_device, args.num_workers,
-        )
-        gray_content_distance = module.compute_content_distance(
-            generated, content, args.batch_size, args.content_metric,
-            args.metric_device, args.num_workers, gray=True,
-        )
-        artfid = (as_float(content_distance) + 1.0) * (as_float(fid) + 1.0)
-    return {
-        "art_fid": as_float(artfid),
-        "fid": as_float(fid),
-        "content_distance": as_float(content_distance),
-        "gray_content_distance": as_float(gray_content_distance),
-    }
+    return as_float(value)
 
+
+def compute_lpips_metric(
+    module, directories: dict[str, Path], args: argparse.Namespace
+) -> float:
+    value = module.compute_content_distance(
+        str(directories["generated"]),
+        str(directories["content"]),
+        args.batch_size,
+        "lpips",
+        args.metric_device,
+        args.num_workers,
+    )
+    return as_float(value)
+
+
+def compute_artfid_metric(fid: float, lpips: float) -> float:
+    return (lpips + 1.0) * (fid + 1.0)
 
 def compute_cfsd_metric(
     module, directories: dict[str, Path], args: argparse.Namespace
@@ -398,43 +389,6 @@ def compute_cfsd_metric(
         args.num_workers,
     )
     return as_float(value)
-
-
-def compute_histogram_metric(
-    evaluation_root: Path,
-    directories: dict[str, Path],
-    args: argparse.Namespace,
-) -> float:
-    script = evaluation_root / "eval_histogan.py"
-    if not script.is_file():
-        raise FileNotFoundError(
-            "StyleID histogram program was not found: {}".format(script)
-        )
-    command = [
-        args.python,
-        str(script),
-        "--tar",
-        str(directories["generated"]),
-        "--sty",
-        str(directories["style"]),
-    ]
-    completed = subprocess.run(
-        command,
-        cwd=str(evaluation_root),
-        env=os.environ.copy(),
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=True,
-    )
-    print(completed.stdout, end="")
-    match = re.search(
-        r"color matching loss:\s*({})".format(FLOAT_PATTERN.pattern),
-        completed.stdout,
-    )
-    if match is None:
-        raise RuntimeError("Could not parse histogram loss from eval_histogan.py")
-    return float(match.group(1))
 
 
 def atomic_write_json(path: Path, value: object) -> None:
@@ -508,7 +462,6 @@ def evaluate_model(
         "expected_pair_count": expected_count,
         "missing_pair_count": len(missing),
         "artfid_mode": args.artfid_mode,
-        "content_metric": args.content_metric,
         "device": args.metric_device,
     }
     results_root.mkdir(parents=True, exist_ok=True)
@@ -516,17 +469,21 @@ def evaluate_model(
         prefix=".{}_pairs_".format(model), dir=str(results_root)
     ) as temporary_directory:
         directories = stage_pairs(pairs, Path(temporary_directory))
-        artfid_module = None
-        if "artfid" in args.metrics or "cfsd" in args.metrics:
-            artfid_module = import_artfid(evaluation_root)
+        metric_module = import_artfid(evaluation_root)
+        fid_value = None
+        lpips_value = None
+        if "artfid" in args.metrics or "fid" in args.metrics:
+            fid_value = compute_fid_metric(metric_module, directories, args)
+        if "artfid" in args.metrics or "lpips" in args.metrics:
+            lpips_value = compute_lpips_metric(metric_module, directories, args)
         if "artfid" in args.metrics:
-            result.update(compute_artfid_metrics(artfid_module, directories, args))
+            result["art_fid"] = compute_artfid_metric(fid_value, lpips_value)
+        if "fid" in args.metrics:
+            result["fid"] = fid_value
+        if "lpips" in args.metrics:
+            result["lpips"] = lpips_value
         if "cfsd" in args.metrics:
-            result["cfsd"] = compute_cfsd_metric(artfid_module, directories, args)
-        if "histogram" in args.metrics:
-            result["histogram_loss"] = compute_histogram_metric(
-                evaluation_root, directories, args
-            )
+            result["cfsd"] = compute_cfsd_metric(metric_module, directories, args)
 
     atomic_write_json(model_root / "metrics.json", result)
     return result
@@ -537,10 +494,8 @@ def write_summary_csv(path: Path, results: Iterable[dict[str, object]]) -> None:
     metric_columns = [
         "art_fid",
         "fid",
-        "content_distance",
-        "gray_content_distance",
+        "lpips",
         "cfsd",
-        "histogram_loss",
     ]
     columns = [
         "model",
@@ -548,7 +503,6 @@ def write_summary_csv(path: Path, results: Iterable[dict[str, object]]) -> None:
         "expected_pair_count",
         "missing_pair_count",
         "artfid_mode",
-        "content_metric",
         "device",
     ] + metric_columns
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -576,11 +530,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument(
-        "--content-metric",
-        choices=["lpips", "vgg", "alexnet"],
-        default="lpips",
-    )
-    parser.add_argument(
         "--artfid-mode", choices=["art_fid", "art_fid_inf"], default="art_fid"
     )
     parser.add_argument("--device", default="auto")
@@ -591,7 +540,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=repository_root / "StyleTransfer" / "StyleID" / "evaluation",
     )
     parser.add_argument("--results-root", type=Path, default=None)
-    parser.add_argument("--python", default=sys.executable)
     return parser
 
 

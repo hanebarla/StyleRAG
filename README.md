@@ -107,14 +107,14 @@ export HF_TOKEN="YOUR_HUGGING_FACE_TOKEN"
 docker exec -e HF_TOKEN stylerag-features-container python save_features.py \
   --model [MODEL_NAME] \
   --wikiart-root [WIKIART_ROOT] \
-  --output-root [OUTPUT_ROOT] \
+  --output-root [STYLE_FEATURE_ROOT] \
   --batch-size [BATCH_SIZE] \
   --no-save-images
 ```
 
 `[MODEL_NAME]` には `vgg16`、`open_clip`、`dinov3`、または3モデルを順番に処理する
 `all` を指定します。`[WIKIART_ROOT]` は `filenames.json` があるディレクトリ、
-`[OUTPUT_ROOT]` は特徴量の保存先、`[BATCH_SIZE]` は一度に処理する画像数です。
+`[STYLE_FEATURE_ROOT]` はWikiArtの特徴量を保存するディレクトリ、`[BATCH_SIZE]` は一度に処理する画像数です。ここで指定した`[STYLE_FEATURE_ROOT]`は、手順3の`--style-feature-root`にも同じパスを指定します。
 
 OpenCLIPのモデルは `--open-clip-model [OPENCLIP_MODEL]` で指定します。
 `[OPENCLIP_MODEL]` は `ViT-B-32`、`ViT-L-14`、`ViT-H-14` から選択します。
@@ -145,9 +145,11 @@ docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
   --content-root [CONTENT_ROOT] \
   --wikiart-root [WIKIART_ROOT] \
   --style-feature-root [STYLE_FEATURE_ROOT] \
-  --output-root [OUTPUT_ROOT] \
+  --output-root [STYLERAG_OUTPUT_ROOT] \
   --feature-model [MODEL_NAME]
 ```
+
+`[STYLE_FEATURE_ROOT]`は手順2で作成したWikiArt特徴量の保存先です。`[STYLERAG_OUTPUT_ROOT]`は検索結果、選択画像、コンテンツ特徴量、変換画像を保存するディレクトリであり、`[STYLE_FEATURE_ROOT]`とは別のディレクトリを指定します。手順3の検索処理と各変換モデル、および手順4の評価では、同じ`[STYLERAG_OUTPUT_ROOT]`を使用します。
 
 `[CONTENT_ROOT]`以下からコンテンツ画像をランダムに20枚選び、各画像についてコサイン類似度が
 高いスタイル画像を40枚選びます。枚数は`--num-content`と`--top-k`、乱数は`--seed`で変更できます。
@@ -160,7 +162,7 @@ StyTR-2本体は変更せず、`src/run_stytr2.py`から公開モジュールを
 ```bash
 docker exec stylerag-style-transfer-container python stylerag.py \
   --stage transfer \
-  --output-root [OUTPUT_ROOT] \
+  --output-root [STYLERAG_OUTPUT_ROOT] \
   --transfer-model stytr2 mast
 ```
 
@@ -169,7 +171,7 @@ StyleIDは`stylerag-styleid-container`で実行します。
 ```bash
 docker exec stylerag-styleid-container python stylerag.py \
   --stage transfer \
-  --output-root [OUTPUT_ROOT] \
+  --output-root [STYLERAG_OUTPUT_ROOT] \
   --transfer-model styleid
 ```
 
@@ -180,12 +182,12 @@ docker exec stylerag-styleid-container python stylerag.py \
 
 ### 評価前の確認
 
-`evaluation.py`を実行する前に、`[OUTPUT_ROOT]`にコンテンツ画像、検索したスタイル画像、変換結果がそろっていることを確認してください。デフォルト設定では、コンテンツ画像は20枚、各コンテンツ画像に対応するスタイル画像は40枚です。したがって、変換結果は実行したモデルごとに800枚（20 × 40枚）となります。3モデルすべてを実行した場合は合計2,400枚です。
+`evaluation.py`を実行する前に、`[STYLERAG_OUTPUT_ROOT]`にコンテンツ画像、検索したスタイル画像、変換結果がそろっていることを確認してください。デフォルト設定では、コンテンツ画像は20枚、各コンテンツ画像に対応するスタイル画像は40枚です。したがって、変換結果は実行したモデルごとに800枚（20 × 40枚）となります。3モデルすべてを実行した場合は合計2,400枚です。
 
 出力先が次の構造になっていれば、評価に必要なファイルが配置されています。
 
 ```text
-[OUTPUT_ROOT]/
+[STYLERAG_OUTPUT_ROOT]/
 ├── content_list.csv                         # 選択したコンテンツ画像20件
 ├── stylerag_manifest.json                   # 検索・変換条件
 ├── features/
@@ -221,27 +223,29 @@ docker exec stylerag-styleid-container python stylerag.py \
 `--transfer-model`で実行対象から外したモデルのディレクトリは作成されません。評価する各モデルについて、20個すべての`[CONTENT_ID]`に40枚ずつ変換結果があることを確認してください。
 
 ## 4. Evaluation
+最後に、コンテンツ画像、スタイル画像、スタイル変換画像から、ArtFID、FID、LPIPS、CFSDを計算します。
 
 `stylerag-styleid-container`で、生成画像を評価します。
 
 ```bash
 docker exec stylerag-styleid-container python evaluation.py \
-  --output-root [OUTPUT_ROOT] \
+  --output-root [STYLERAG_OUTPUT_ROOT] \
   --models auto \
-  --metrics artfid cfsd histogram
+  --metrics artfid fid lpips cfsd
 ```
 
-`[OUTPUT_ROOT]`には`stylerag_manifest.json`があるStyleRAG出力先を指定します。
+`[STYLERAG_OUTPUT_ROOT]`には`stylerag_manifest.json`があるStyleRAG出力先を指定します。
 `auto`は生成済みのStyTR-2、MAST、StyleIDを自動検出します。モデルを限定する場合は
 `--models stytr2 mast`のように指定します。
 
-`artfid`はArtFID・FID・コンテンツ距離、`cfsd`はCFSD、`histogram`は
-HistoGANの色ヒストグラム損失を計算します。ArtFIDでは初回に評価用の重みを取得します。
+`artfid`はArtFID、`fid`はFID、`lpips`は生成画像とコンテンツ画像の知覚距離、
+`cfsd`はCFSDを計算します。ArtFIDは同じ実行で算出したFIDとLPIPSから計算します。
+初回実行時には、評価に必要な学習済み重みが自動取得されます。
 評価時のコンテンツ画像とスタイル画像には、変換時と同じ中央クロップと
 512×512へのリサイズを適用します。
 使用するGPUは`--device cuda:1`のように指定できます。
 
-評価結果は`[OUTPUT_ROOT]/evaluation`以下に保存されます。`summary.csv`と
+評価結果は`[STYLERAG_OUTPUT_ROOT]/evaluation`以下に保存されます。`summary.csv`と
 `summary.json`はモデル間の比較、各モデルの`pairs.csv`は評価画像の対応関係、
 `metrics.json`はモデル別の評価値です。未生成の画像がある場合は停止します。
 完了済みの画像だけを評価する場合は`--allow-missing`を追加します。
