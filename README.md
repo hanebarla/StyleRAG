@@ -1,7 +1,21 @@
 # StyleRAG
 
+本リポジトリは、論文「画像スタイル変換における特徴量の類似度を用いたスタイル画像検索手法の検討」で提案するStyleRAGの実装です。
+
+StyleRAGは、コンテンツ画像と候補スタイル画像の特徴量の類似度に基づいてスタイル画像を検索し、その後、既存の任意スタイル変換モデルで変換する手法です。対象物や構図を保持しやすいスタイル画像を選択することで、変換モデルを再学習することなく、コンテンツ画像の情報を保持しながら画風、色調、質感などを合成します。本リポジトリには、特徴抽出、類似スタイル検索、スタイル変換、評価のためのプログラムが含まれています。論文の実験では、ランダムにスタイル画像を選択する場合と比較して、ArtFID、FID、LPIPSが低減することを確認しました。
+
+本研究の実験および本実装の動作確認には、次の環境を使用しました。
+
+- OS: Ubuntu 24.04.3 LTS
+- CPU: Intel Xeon w9-3575X（44コア、88スレッド）
+- GPU: NVIDIA RTX 6000 Ada Generation × 2（VRAM 48 GB／GPU）
+- メモリ: 256 GB
+- NVIDIAドライバ: 555.58.02
+- Docker: 29.1.5
+
 ## 1. Prepare environment
-まず、
+まず、実験に必要なコンテナの設定とデータセットの用意をします。
+
 Docker環境は、特徴抽出・検索用の`stylerag-features`、StyTR-2・MAST用の
 `stylerag-style-transfer`、StyleID用の`stylerag-styleid`に分かれています。
 
@@ -14,14 +28,24 @@ docker build -f Docker/dockerfile.styleid -t stylerag-styleid .
 実行するプログラム群を`/workspace`へマウントして起動します。
 
 ```bash
-docker run --gpus all --rm -it --shm-size=16g \
+docker run --gpus all --rm -dit --name stylerag-features-container --shm-size=16g \
   -v "[SOURCE_DIR]:/workspace" \
   -v "[CACHE_DIR]:/cache" \
-  [IMAGE_NAME]
+  stylerag-features
+
+docker run --gpus all --rm -dit --name stylerag-style-transfer-container --shm-size=16g \
+  -v "[SOURCE_DIR]:/workspace" \
+  -v "[CACHE_DIR]:/cache" \
+  stylerag-style-transfer
+
+docker run --gpus all --rm -dit --name stylerag-styleid-container --shm-size=16g \
+  -v "[SOURCE_DIR]:/workspace" \
+  -v "[CACHE_DIR]:/cache" \
+  stylerag-styleid
 ```
 
 `[SOURCE_DIR]`はプログラム群、`[CACHE_DIR]`はモデルキャッシュの絶対パス、
-`[IMAGE_NAME]`は上記のイメージ名です。詳細は[Docker environments](Docker/README.md)を参照してください。
+詳細は[Docker environments](Docker/README.md)を参照してください。以降のPythonコマンドに指定するパスは、コンテナ内から参照できるパスを使用します。
 
 
 WikiArtをダウンロードして展開します。
@@ -37,7 +61,7 @@ tar -xzf datasets/wikiart.tar.gz -C datasets/wikiart
 ファイルがない場合は次のコマンドで生成します。
 
 ```bash
-python - <<'PY'
+docker exec -i stylerag-features-container python - <<'PY'
 import json
 from pathlib import Path
 
@@ -66,7 +90,7 @@ export HF_TOKEN="YOUR_HUGGING_FACE_TOKEN"
 次に、スタイル画像の特徴マップを保存します。基本の実行形式は次のとおりです。
 
 ```bash
-python save_features.py \
+docker exec -e HF_TOKEN stylerag-features-container python save_features.py \
   --model [MODEL_NAME] \
   --wikiart-root [WIKIART_ROOT] \
   --output-root [OUTPUT_ROOT] \
@@ -93,9 +117,80 @@ DINOv3では `--dino-model [DINO_MODEL]` と `--feature-type [FEATURE_TYPE]` を
 全オプションは次のコマンドで確認できます。
 
 ```bash
-python save_features.py --help
+docker exec stylerag-features-container python save_features.py --help
 ```
 
 ## 3. StyleRAG
+そして、実際にStyleRAGを使って検索とスタイル変換画像の生成を行います。
+
+`stylerag-features-container`で、コンテンツ画像の選択、特徴抽出、類似スタイル検索を実行します。
+
+```bash
+docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
+  --stage retrieve \
+  --content-root [CONTENT_ROOT] \
+  --wikiart-root [WIKIART_ROOT] \
+  --style-feature-root [STYLE_FEATURE_ROOT] \
+  --output-root [OUTPUT_ROOT] \
+  --feature-model [MODEL_NAME]
+```
+
+`[CONTENT_ROOT]`以下からコンテンツ画像をランダムに20枚選び、各画像についてコサイン類似度が
+高いスタイル画像を40枚選びます。枚数は`--num-content`と`--top-k`、乱数は`--seed`で変更できます。
+`[MODEL_NAME]`には`vgg16`、`open_clip`、`dinov3`を指定します。VGG16の既定層は7です。
+
+StyTR-2とMASTは`stylerag-style-transfer-container`で実行します。
+StyTR-2本体は変更せず、`src/run_stytr2.py`から公開モジュールを読み込んで
+推論します。
+
+```bash
+docker exec stylerag-style-transfer-container python stylerag.py \
+  --stage transfer \
+  --output-root [OUTPUT_ROOT] \
+  --transfer-model stytr2 mast
+```
+
+StyleIDは`stylerag-styleid-container`で実行します。
+
+```bash
+docker exec stylerag-styleid-container python stylerag.py \
+  --stage transfer \
+  --output-root [OUTPUT_ROOT] \
+  --transfer-model styleid
+```
+
+各モデルの学習済み重みは、`StyleTransfer`以下にある各モデルのREADMEに従って配置してください。
+検索順位と類似度は各コンテンツの`retrieval_*.csv`、実行情報は
+`stylerag_manifest.json`、変換画像は`jobs/[CONTENT_ID]/generated`へ保存されます。
+全オプションは`docker exec stylerag-features-container python stylerag.py --help`で確認できます。
+
+% コンテンツ画像 20枚, スタイル画像 40枚ずつ, 変換結果 800枚などevaluationに必要なデータがそろっているか確認させるような文章を書く
+% こういう木構造のディレクトリが生成されていたらうまく動いているよということを示せるように、ディレクトリ構造の例を示す。
 
 ## 4. Evaluation
+
+`stylerag-styleid-container`で、生成画像を評価します。
+
+```bash
+docker exec stylerag-styleid-container python evaluation.py \
+  --output-root [OUTPUT_ROOT] \
+  --models auto \
+  --metrics artfid cfsd histogram
+```
+
+`[OUTPUT_ROOT]`には`stylerag_manifest.json`があるStyleRAG出力先を指定します。
+`auto`は生成済みのStyTR-2、MAST、StyleIDを自動検出します。モデルを限定する場合は
+`--models stytr2 mast`のように指定します。
+
+`artfid`はArtFID・FID・コンテンツ距離、`cfsd`はCFSD、`histogram`は
+HistoGANの色ヒストグラム損失を計算します。ArtFIDでは初回に評価用の重みを取得します。
+評価時のコンテンツ画像とスタイル画像には、変換時と同じ中央クロップと
+512×512へのリサイズを適用します。
+使用するGPUは`--device cuda:1`のように指定できます。
+
+評価結果は`[OUTPUT_ROOT]/evaluation`以下に保存されます。`summary.csv`と
+`summary.json`はモデル間の比較、各モデルの`pairs.csv`は評価画像の対応関係、
+`metrics.json`はモデル別の評価値です。未生成の画像がある場合は停止します。
+完了済みの画像だけを評価する場合は`--allow-missing`を追加します。
+
+全オプションは`docker exec stylerag-styleid-container python evaluation.py --help`で確認できます。
