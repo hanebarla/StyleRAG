@@ -1,6 +1,6 @@
 # StyleRAG
 
-本リポジトリは、論文「画像スタイル変換における特徴量の類似度を用いたスタイル画像検索手法の検討」で提案するStyleRAGの実装です。
+本リポジトリは、論文「画像スタイル変換における特徴量の類似度を用いたスタイル画像検索手法の検討」で提案するStyleRAGの公式実装です。
 
 StyleRAGは、コンテンツ画像と候補スタイル画像の特徴量の類似度に基づいてスタイル画像を検索し、その後、既存の任意スタイル変換モデルで変換する手法です。対象物や構図を保持しやすいスタイル画像を選択することで、変換モデルを再学習することなく、コンテンツ画像の情報を保持しながら画風、色調、質感などを合成します。本リポジトリには、特徴抽出、類似スタイル検索、スタイル変換、評価のためのプログラムが含まれています。論文の実験では、ランダムにスタイル画像を選択する場合と比較して、ArtFID、FID、LPIPSが低減することを確認しました。
 
@@ -56,6 +56,20 @@ curl -L -C - https://archive.org/download/wikiart-dataset/wikiart.tar.gz \
   -o datasets/wikiart.tar.gz
 tar -xzf datasets/wikiart.tar.gz -C datasets/wikiart
 ```
+
+コンテンツ画像には[COCO 2017](https://cocodataset.org/#download)の`train2017`を使用します。取得には、[Ultralytics YOLOv5の`get_coco.sh`](https://github.com/ultralytics/yolov5/blob/master/data/scripts/get_coco.sh)を利用できます。リポジトリのルートで次を実行してください。
+
+```bash
+mkdir -p scripts
+curl -L https://raw.githubusercontent.com/ultralytics/yolov5/master/data/scripts/get_coco.sh \
+  -o scripts/get_coco.sh
+(
+  cd scripts
+  bash get_coco.sh --train
+)
+```
+
+画像は`datasets/coco/images/train2017`に展開されます。StyleRAGの実行時は、`[CONTENT_ROOT]`にコンテナ内のパス`/workspace/datasets/coco/images/train2017`を指定します。
 
 `save_features.py` は、WikiArtルート直下の `filenames.json` に記載された画像を処理します。
 ファイルがない場合は次のコマンドで生成します。
@@ -164,8 +178,47 @@ docker exec stylerag-styleid-container python stylerag.py \
 `stylerag_manifest.json`、変換画像は`jobs/[CONTENT_ID]/generated`へ保存されます。
 全オプションは`docker exec stylerag-features-container python stylerag.py --help`で確認できます。
 
-% コンテンツ画像 20枚, スタイル画像 40枚ずつ, 変換結果 800枚などevaluationに必要なデータがそろっているか確認させるような文章を書く
-% こういう木構造のディレクトリが生成されていたらうまく動いているよということを示せるように、ディレクトリ構造の例を示す。
+### 評価前の確認
+
+`evaluation.py`を実行する前に、`[OUTPUT_ROOT]`にコンテンツ画像、検索したスタイル画像、変換結果がそろっていることを確認してください。デフォルト設定では、コンテンツ画像は20枚、各コンテンツ画像に対応するスタイル画像は40枚です。したがって、変換結果は実行したモデルごとに800枚（20 × 40枚）となります。3モデルすべてを実行した場合は合計2,400枚です。
+
+出力先が次の構造になっていれば、評価に必要なファイルが配置されています。
+
+```text
+[OUTPUT_ROOT]/
+├── content_list.csv                         # 選択したコンテンツ画像20件
+├── stylerag_manifest.json                   # 検索・変換条件
+├── features/
+│   └── content/
+│       └── ...                              # コンテンツ特徴量20件
+├── jobs/
+│   ├── [CONTENT_ID_01]/
+│   │   ├── content/
+│   │   │   └── [CONTENT_IMAGE].jpg          # コンテンツ画像1枚
+│   │   ├── styles/
+│   │   │   └── [RETRIEVAL_ID]/
+│   │   │       ├── 001_[STYLE_IMAGE].jpg
+│   │   │       ├── ...
+│   │   │       └── 040_[STYLE_IMAGE].jpg    # スタイル画像40枚
+│   │   ├── retrieval_[RETRIEVAL_ID].csv     # 順位とコサイン類似度40件
+│   │   └── generated/
+│   │       ├── stytr2/
+│   │       │   └── [RETRIEVAL_ID]/
+│   │       │       └── ...                  # 変換結果40枚
+│   │       ├── mast/
+│   │       │   └── [RETRIEVAL_ID]/
+│   │       │       └── ...                  # 変換結果40枚
+│   │       └── styleid/
+│   │           └── [RETRIEVAL_ID]/
+│   │               └── ...                  # 変換結果40枚
+│   ├── ...
+│   └── [CONTENT_ID_20]/
+│       └── ...                              # 同じ構造
+└── precomputed/
+    └── styleid/                             # StyleID実行時のみ
+```
+
+`--transfer-model`で実行対象から外したモデルのディレクトリは作成されません。評価する各モデルについて、20個すべての`[CONTENT_ID]`に40枚ずつ変換結果があることを確認してください。
 
 ## 4. Evaluation
 
