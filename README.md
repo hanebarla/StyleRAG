@@ -14,7 +14,23 @@ StyleRAGは、コンテンツ画像と候補スタイル画像の特徴量の類
 - Docker: 29.1.5
 
 ## 1. Prepare environment
-まず、実験に必要なコンテナの設定とデータセットの用意をします。
+
+はじめに、リポジトリとサブモジュールを取得し、リポジトリのルートへ移動します。
+
+```bash
+git clone --recurse-submodules https://github.com/hanebarla/StyleRAG.git
+cd StyleRAG
+```
+
+通常の`git clone`ですでにリポジトリを取得している場合は、リポジトリのルートで次を実行してください。
+
+```bash
+git submodule update --init --recursive
+```
+
+これにより、StyleID、MAST、StyTR-2が`StyleTransfer`以下へ取得されます。
+
+次に、実験に必要なコンテナの設定とデータセットの用意をします。
 
 Docker環境は、特徴抽出・検索用の`stylerag-features`、StyTR-2・MAST用の
 `stylerag-style-transfer`、StyleID用の`stylerag-styleid`に分かれています。
