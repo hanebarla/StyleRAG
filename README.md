@@ -171,6 +171,24 @@ docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
 高いスタイル画像を40枚選びます。枚数は`--num-content`と`--top-k`、乱数は`--seed`で変更できます。
 `[MODEL_NAME]`には`vgg16`、`open_clip`、`dinov3`を指定します。VGG16の既定層は7です。
 
+`--attribute`を省略した場合は、`filenames.json`に記載されたWikiArt全体から検索します。画家を限定する場合は、次のように実行します。
+
+```bash
+docker exec -e HF_TOKEN stylerag-features-container python stylerag.py \
+  --stage retrieve \
+  --content-root [CONTENT_ROOT] \
+  --wikiart-root [WIKIART_ROOT] \
+  --style-feature-root [STYLE_FEATURE_ROOT] \
+  --output-root [STYLERAG_OUTPUT_ROOT] \
+  --feature-model [MODEL_NAME] \
+  --attribute artist \
+  --attribute-value vincent-van-gogh
+```
+
+`--attribute`には`artist`、`genre`、`style`のいずれかを指定し、`--attribute-value`には対応する属性名を指定します。例えば、`artist`では`vincent-van-gogh`、`genre`では`landscape`、`style`では`Post_Impressionism`を指定できます。画像ごとの属性は`[WIKIART_ROOT]/wclasses.csv`、属性名は`artist_dict.json`、`genre_dict.json`、`style_dict.json`から読み取ります。辞書が`[WIKIART_ROOT]`にない場合は、`metadata/wikiart`に同梱した辞書を自動的に使用します。別の辞書を使う場合は`--attribute-metadata-root [ATTRIBUTE_METADATA_ROOT]`を追加してください。
+
+属性検索に使用した種類、値、候補画像数は`stylerag_manifest.json`に保存されます。WikiArt全体の検索結果や別属性の検索結果と混在しないよう、検索条件ごとに異なる`[STYLERAG_OUTPUT_ROOT]`を指定してください。
+
 StyTR-2とMASTは`stylerag-style-transfer-container`で実行します。
 
 ```bash

@@ -36,6 +36,13 @@ DINO_FEATURE_TYPES = (
 )
 DEFAULT_DINO_MODEL = "facebook/dinov3-vitb16-pretrain-lvd1689m"
 TRANSFER_MODELS = ("stytr2", "mast", "styleid")
+ATTRIBUTE_TYPES = ("artist", "genre", "style")
+ATTRIBUTE_DICTIONARY_FILES = {
+    "artist": "artist_dict.json",
+    "genre": "genre_dict.json",
+    "style": "style_dict.json",
+}
+ATTRIBUTE_TABLE_NAME = "wclasses.csv"
 MANIFEST_NAME = "stylerag_manifest.json"
 
 
@@ -153,6 +160,170 @@ def load_style_sources(root: Path) -> List[Path]:
     if not sources:
         raise ValueError("No WikiArt images are listed in {}".format(metadata_path))
     return sources
+
+
+def normalized_attribute_value(value: str) -> str:
+    return re.sub(r"[-_\s]+", "-", value.strip().casefold())
+
+
+def load_attribute_dictionaries(
+    metadata_root: Path,
+) -> Dict[str, Dict[int, str]]:
+    dictionaries = {}
+    for attribute_type in ATTRIBUTE_TYPES:
+        path = metadata_root / ATTRIBUTE_DICTIONARY_FILES[attribute_type]
+        if not path.is_file():
+            raise FileNotFoundError(
+                "WikiArt {} dictionary was not found: {}".format(
+                    attribute_type, path
+                )
+            )
+        with path.open(encoding="utf-8") as file:
+            raw_dictionary = json.load(file)
+        if not isinstance(raw_dictionary, dict) or not raw_dictionary:
+            raise ValueError("Invalid WikiArt attribute dictionary: {}".format(path))
+
+        dictionary = {}
+        for raw_label, raw_name in raw_dictionary.items():
+            try:
+                label = int(raw_label)
+            except (TypeError, ValueError):
+                raise ValueError("Invalid label {!r} in {}".format(raw_label, path))
+            if label < 0 or not isinstance(raw_name, str) or not raw_name.strip():
+                raise ValueError(
+                    "Invalid attribute entry {!r}: {!r} in {}".format(
+                        raw_label, raw_name, path
+                    )
+                )
+            if label in dictionary:
+                raise ValueError("Duplicate label {} in {}".format(label, path))
+            dictionary[label] = raw_name.strip()
+
+        expected_labels = list(range(len(dictionary)))
+        if sorted(dictionary) != expected_labels:
+            raise ValueError(
+                "Labels in {} must be contiguous integers starting at 0".format(path)
+            )
+        dictionaries[attribute_type] = dictionary
+    return dictionaries
+
+
+def resolve_attribute_metadata_root(
+    style_root: Path, requested_root: Optional[Path]
+) -> Path:
+    if requested_root is not None:
+        candidates = [requested_root]
+    else:
+        candidates = [
+            style_root,
+            Path(__file__).resolve().parent / "metadata" / "wikiart",
+        ]
+
+    required = list(ATTRIBUTE_DICTIONARY_FILES.values())
+    for candidate in candidates:
+        candidate = resolved(candidate)
+        if all((candidate / name).is_file() for name in required):
+            return candidate
+    searched = ", ".join(str(resolved(candidate)) for candidate in candidates)
+    raise FileNotFoundError(
+        "WikiArt attribute dictionaries ({}) were not found in: {}".format(
+            ", ".join(required), searched
+        )
+    )
+
+
+def filter_style_sources_by_attribute(
+    style_sources: Sequence[Path],
+    style_root: Path,
+    metadata_root: Path,
+    attribute_type: str,
+    attribute_value: str,
+) -> Tuple[List[Path], Dict[str, object]]:
+    dictionaries = load_attribute_dictionaries(metadata_root)
+    dictionary = dictionaries[attribute_type]
+    exact_matches = [
+        (label, name) for label, name in dictionary.items()
+        if name == attribute_value
+    ]
+    matches = exact_matches or [
+        (label, name) for label, name in dictionary.items()
+        if normalized_attribute_value(name)
+        == normalized_attribute_value(attribute_value)
+    ]
+    if len(matches) != 1:
+        examples = ", ".join(sorted(dictionary.values())[:10])
+        raise ValueError(
+            "Unknown WikiArt {} {!r}. Available examples: {}".format(
+                attribute_type, attribute_value, examples
+            )
+        )
+    label, canonical_value = matches[0]
+
+    offset = 0
+    for name in ATTRIBUTE_TYPES:
+        if name == attribute_type:
+            break
+        offset += len(dictionaries[name])
+    encoded_label = offset + label
+
+    table_path = style_root / ATTRIBUTE_TABLE_NAME
+    if not table_path.is_file():
+        raise FileNotFoundError(
+            "WikiArt attribute table was not found: {}".format(table_path)
+        )
+    selected_names = set()
+    with table_path.open(newline="", encoding="utf-8-sig") as file:
+        reader = csv.DictReader(file)
+        required_columns = {"file", "artist", "genre", "style"}
+        if reader.fieldnames is None or not required_columns.issubset(reader.fieldnames):
+            raise ValueError(
+                "WikiArt attribute table has invalid columns: {}".format(table_path)
+            )
+        for row_index, row in enumerate(reader, 2):
+            relative_name = (row.get("file") or "").strip()
+            try:
+                row_label = int((row.get(attribute_type) or "").strip())
+            except ValueError:
+                raise ValueError(
+                    "Invalid {} label on row {} of {}".format(
+                        attribute_type, row_index, table_path
+                    )
+                )
+            if row_label != encoded_label:
+                continue
+            relative_path = Path(relative_name)
+            if (
+                not relative_name
+                or relative_path.is_absolute()
+                or ".." in relative_path.parts
+            ):
+                raise ValueError(
+                    "Unsafe WikiArt filename on row {} of {}: {!r}".format(
+                        row_index, table_path, relative_name
+                    )
+                )
+            selected_names.add(relative_path.as_posix())
+
+    filtered = [
+        source for source in style_sources
+        if relative_to_root(source, style_root, "Style image").as_posix()
+        in selected_names
+    ]
+    if not filtered:
+        raise ValueError(
+            "No WikiArt images matched {}={!r}".format(
+                attribute_type, canonical_value
+            )
+        )
+    selection = {
+        "mode": "attribute",
+        "type": attribute_type,
+        "value": canonical_value,
+        "label": label,
+        "encoded_label": encoded_label,
+        "candidate_count": len(filtered),
+    }
+    return filtered, selection
 
 
 def choose_contents(
@@ -431,6 +602,7 @@ def prepare_jobs(
     contents: Sequence[ContentRecord],
     retrieved: Dict[str, List[RetrievedStyle]],
     settings: FeatureSettings,
+    style_scope: Dict[str, object],
     args: argparse.Namespace,
 ) -> Dict[str, object]:
     output_root.mkdir(parents=True, exist_ok=True)
@@ -511,6 +683,7 @@ def prepare_jobs(
             "seed": args.seed,
             "num_content": args.num_content,
             "top_k": args.top_k,
+            "style_scope": style_scope,
         },
         "jobs": jobs,
     }
@@ -667,6 +840,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--style-feature-root", type=Path, default=None)
     parser.add_argument("--content-feature-root", type=Path, default=None)
     parser.add_argument("--output-root", type=Path, required=True)
+    parser.add_argument(
+        "--attribute", dest="attribute_type", choices=ATTRIBUTE_TYPES, default=None
+    )
+    parser.add_argument("--attribute-value", default=None)
+    parser.add_argument("--attribute-metadata-root", type=Path, default=None)
     parser.add_argument("--num-content", type=int, default=20)
     parser.add_argument("--top-k", type=int, default=40)
     parser.add_argument("--seed", type=int, default=0)
@@ -752,6 +930,24 @@ def normalize_args(
         parser.error("--num-content must be at least 1")
     if args.top_k < 1:
         parser.error("--top-k must be at least 1")
+    if (args.attribute_type is None) != (args.attribute_value is None):
+        parser.error("--attribute and --attribute-value must be specified together")
+    if args.attribute_value is not None:
+        args.attribute_value = args.attribute_value.strip()
+        if not args.attribute_value:
+            parser.error("--attribute-value must not be empty")
+        if args.stage not in {"retrieve", "all"}:
+            parser.error("attribute filtering is only available for retrieval")
+    if args.attribute_metadata_root is not None:
+        args.attribute_metadata_root = resolved(args.attribute_metadata_root)
+        if not args.attribute_metadata_root.is_dir():
+            parser.error(
+                "--attribute-metadata-root is not a directory: {}".format(
+                    args.attribute_metadata_root
+                )
+            )
+        if args.attribute_type is None:
+            parser.error("--attribute-metadata-root requires --attribute")
     if args.batch_size < 1 or args.retrieval_batch_size < 1:
         parser.error("batch sizes must be at least 1")
     if args.num_workers < 0 or args.write_workers < 1:
@@ -814,6 +1010,29 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             )
 
         style_sources = load_style_sources(args.style_root)
+        if args.attribute_type is None:
+            style_scope = {
+                "mode": "all",
+                "candidate_count": len(style_sources),
+            }
+        else:
+            metadata_root = resolve_attribute_metadata_root(
+                args.style_root, args.attribute_metadata_root
+            )
+            style_sources, style_scope = filter_style_sources_by_attribute(
+                style_sources,
+                args.style_root,
+                metadata_root,
+                args.attribute_type,
+                args.attribute_value,
+            )
+            print(
+                "Restricted WikiArt candidates to {}={!r} ({} images).".format(
+                    style_scope["type"],
+                    style_scope["value"],
+                    style_scope["candidate_count"],
+                )
+            )
         print("Searching {} WikiArt images with cosine similarity.".format(len(style_sources)))
         retrieved = retrieve_styles(
             contents,
@@ -827,7 +1046,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             args.retrieval_batch_size,
             args.allow_missing_style_features,
         )
-        manifest = prepare_jobs(args.output_root, contents, retrieved, settings, args)
+        manifest = prepare_jobs(
+            args.output_root, contents, retrieved, settings, style_scope, args
+        )
         print("Saved retrieval manifest: {}".format(args.output_root / MANIFEST_NAME))
 
     if args.stage in {"transfer", "all"}:
